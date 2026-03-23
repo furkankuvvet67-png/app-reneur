@@ -1,36 +1,87 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Warmly
 
-## Getting Started
+Warmly is a relationship memory and reminder app built with Next.js and Supabase.
 
-First, run the development server:
+## What is wired already
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- Supabase SSR client setup for Next.js App Router
+- Email/password auth flow on the home page
+- Session refresh middleware
+- SQL schema for `people`, `interactions`, `follow_ups`, and `occasions`
+- Row Level Security policies so each user only accesses their own data
+
+## Environment
+
+Create `.env.local` from `.env.example` and add your Supabase project values:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=...
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can use the current anon key if you do not have a separate publishable key yet.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Run locally
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm install
+npm run dev
+```
 
-## Learn More
+Open `http://localhost:3000`.
 
-To learn more about Next.js, take a look at the following resources:
+## Production email setup with Resend
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+For production, configure custom SMTP in Supabase instead of relying on Supabase's default email sender.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Recommended path:
 
-## Deploy on Vercel
+1. Create a Resend account.
+2. Verify your sending domain in Resend.
+3. In Supabase, open `Authentication -> SMTP Settings`.
+4. Enable custom SMTP and enter your Resend SMTP credentials.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Typical Resend SMTP values:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Host: `smtp.resend.com`
+- Port: `587`
+- Username: `resend`
+- Password: your Resend SMTP/API key
+- Sender email: an address on your verified domain, such as `auth@yourdomain.com`
+- Sender name: `Warmly`
+
+After SMTP is connected:
+
+- Keep email/password auth enabled in Supabase
+- Decide whether email confirmation should stay enabled for production
+- Test sign-up, confirmation, password reset, and resend-confirmation flows
+
+Official docs:
+
+- Supabase custom SMTP: https://supabase.com/docs/guides/auth/auth-smtp
+- Supabase production checklist: https://supabase.com/docs/guides/deployment/going-into-prod
+- Resend docs: https://resend.com/docs
+
+## Apply the database schema
+
+Open the Supabase SQL Editor and run:
+
+- [supabase/migrations/202603230001_init_warmly.sql](c:\Users\MSII\OneDrive\Masaüstü\APP-RENUER\app-reneur\supabase\migrations\202603230001_init_warmly.sql)
+
+That script creates:
+
+- `people`
+- `interactions`
+- `follow_ups`
+- `occasions`
+
+It also enables cascade deletes and RLS policies for per-user data protection.
+
+## What is still demo data
+
+The UI is authenticated, but the dashboard content is still powered by seeded arrays in:
+
+- [src/lib/warmly-data.ts](c:\Users\MSII\OneDrive\Masaüstü\APP-RENUER\app-reneur\src\lib\warmly-data.ts)
+
+The next implementation step is replacing those arrays with live Supabase queries and mutations.
