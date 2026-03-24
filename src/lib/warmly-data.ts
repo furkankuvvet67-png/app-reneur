@@ -36,6 +36,15 @@ export type Occasion = {
   kind: "Birthday" | "Anniversary" | "Custom";
 };
 
+export function getTodayDate() {
+  const today = new Date();
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate());
+}
+
+export function getTodayIso() {
+  return toIsoDate(getTodayDate());
+}
+
 export const peopleSeed: Person[] = [
   {
     id: "p1",
@@ -182,7 +191,7 @@ export function daysBetween(fromDate: Date, isoDate: string) {
   return Math.ceil(diff / (1000 * 60 * 60 * 24));
 }
 
-export function daysSince(isoDate: string, today = new Date("2026-03-22T00:00:00")) {
+export function daysSince(isoDate: string, today = getTodayDate()) {
   const past = new Date(`${isoDate}T00:00:00`);
   const diff = today.getTime() - past.getTime();
   return Math.floor(diff / (1000 * 60 * 60 * 24));
@@ -194,7 +203,7 @@ export function scorePerson(person: Person, followUps: FollowUp[], occasions: Oc
   const followUpWeight = followUps.some((item) => item.personId === person.id && item.status !== "Done") ? 22 : 0;
   const nextOccasion = occasions
     .filter((item) => item.personId === person.id)
-    .map((item) => daysBetween(new Date("2026-03-22T00:00:00"), item.date))
+    .map((item) => daysBetween(getTodayDate(), item.date))
     .filter((days) => days >= 0)
     .sort((a, b) => a - b)[0];
   const occasionWeight = typeof nextOccasion === "number" && nextOccasion <= 14 ? 16 : 0;
@@ -208,4 +217,12 @@ export function formatLongDate(isoDate: string) {
     day: "numeric",
     year: "numeric",
   }).format(new Date(`${isoDate}T00:00:00`));
+}
+
+function toIsoDate(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
 }

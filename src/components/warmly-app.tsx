@@ -9,6 +9,8 @@ import {
   FollowUp,
   followUpSeed,
   formatLongDate,
+  getTodayDate,
+  getTodayIso,
   Interaction,
   interactionSeed,
   Occasion,
@@ -41,8 +43,11 @@ type LoadedWarmlyData = {
   occasions: Occasion[];
 };
 
-const TODAY_ISO = "2026-03-22";
-const TODAY = new Date(`${TODAY_ISO}T00:00:00`);
+type RadarTab = "All" | Person["priority"];
+const radarTabs: RadarTab[] = ["All", "High", "Medium", "Low"];
+
+const TODAY_ISO = getTodayIso();
+const TODAY = getTodayDate();
 
 const countryCodeOptions = [
   { label: "Argentina (+54)", value: "+54" },
@@ -164,10 +169,15 @@ export function WarmlyApp({
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isSavingPerson, setIsSavingPerson] = useState(false);
+  const [activeRadarPriority, setActiveRadarPriority] = useState<RadarTab>("All");
 
   const rankedContacts = [...people]
     .map((person) => ({ ...person, score: scorePerson(person, followUps, occasions) }))
     .sort((a, b) => b.score - a.score);
+  const visibleRankedContacts =
+    activeRadarPriority === "All"
+      ? rankedContacts
+      : rankedContacts.filter((person) => person.priority === activeRadarPriority);
   const selectedPerson = people.find((person) => person.id === selectedPersonId) ?? rankedContacts[0];
   const selectedTimeline = interactions
     .filter((interaction) => interaction.personId === selectedPerson?.id)
@@ -190,9 +200,102 @@ export function WarmlyApp({
     occasion.date.startsWith(calendarMonth.slice(0, 7)),
   );
 
+  function applyLoadedData(data: LoadedWarmlyData) {
+    setPeople(data.people);
+    setInteractions(data.interactions);
+    setFollowUps(data.followUps);
+    setOccasions(data.occasions);
+    setSelectedPersonId(data.people[0]?.id ?? "");
+  }
+
   useEffect(() => {
+    let isCancelled = false;
+
+    async function hydrateApp() {
+      setIsLoadingData(true);
+      setSyncError(null);
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (isCancelled) {
+        return;
+      }
+
+      if (authError || !user) {
+        setSyncError(authError ? "Could not load your account." : null);
+        setIsLoadingData(false);
+        return;
+      }
+
+      setCurrentUserId(user.id);
+
+      const loadedData = await loadWarmlyData(supabase, user.id);
+      if (isCancelled) {
+        return;
+      }
+
+      if (!loadedData) {
+        setSyncError("Could not load your saved relationship data.");
+        setIsLoadingData(false);
+        return;
+      }
+
+      if (!loadedData.people.length) {
+        if (isSeedInProgress(user.id, supabaseProjectHost)) {
+          const awaitedData = await waitForSeededData(supabase, user.id, supabaseProjectHost);
+          if (isCancelled) {
+            return;
+          }
+
+          if (awaitedData) {
+            applyLoadedData(awaitedData);
+            setIsLoadingData(false);
+            return;
+          }
+        }
+
+        setSeedInProgress(user.id, supabaseProjectHost, true);
+        const seeded = await seedWarmlyData(supabase, user.id);
+        setSeedInProgress(user.id, supabaseProjectHost, false);
+        if (isCancelled) {
+          return;
+        }
+
+        if (!seeded) {
+          setSyncError("Could not prepare your starter data.");
+          setIsLoadingData(false);
+          return;
+        }
+
+        const reloadedData = await loadWarmlyData(supabase, user.id);
+        if (isCancelled) {
+          return;
+        }
+
+        if (!reloadedData) {
+          setSyncError("Could not load your saved relationship data.");
+          setIsLoadingData(false);
+          return;
+        }
+
+        applyLoadedData(reloadedData);
+        setIsLoadingData(false);
+        return;
+      }
+
+      applyLoadedData(loadedData);
+      setIsLoadingData(false);
+    }
+
     void hydrateApp();
-  }, []);
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [supabase, supabaseProjectHost]);
 
   useEffect(() => {
     const {
@@ -205,71 +308,6 @@ export function WarmlyApp({
       subscription.unsubscribe();
     };
   }, [supabase]);
-
-  useEffect(() => {
-    if (!people.length) {
-      setSelectedPersonId("");
-      return;
-    }
-
-    if (!people.some((person) => person.id === selectedPersonId)) {
-      setSelectedPersonId(people[0]?.id ?? "");
-    }
-  }, [people, selectedPersonId]);
-
-  async function hydrateApp() {
-    setIsLoadingData(true);
-    setSyncError(null);
-
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      setSyncError(authError ? "Could not load your account." : null);
-      setIsLoadingData(false);
-      return;
-    }
-
-    setCurrentUserId(user.id);
-
-    const loadedData = await loadWarmlyData(supabase, user.id);
-    if (!loadedData) {
-      setSyncError("Could not load your saved relationship data.");
-      setIsLoadingData(false);
-      return;
-    }
-
-    if (!loadedData.people.length) {
-      const seeded = await seedWarmlyData(supabase, user.id);
-      if (!seeded) {
-        setSyncError("Could not prepare your starter data.");
-        setIsLoadingData(false);
-        return;
-      }
-      const reloadedData = await loadWarmlyData(supabase, user.id);
-      if (!reloadedData) {
-        setSyncError("Could not load your saved relationship data.");
-        setIsLoadingData(false);
-        return;
-      }
-      applyLoadedData(reloadedData);
-      setIsLoadingData(false);
-      return;
-    }
-
-    applyLoadedData(loadedData);
-    setIsLoadingData(false);
-  }
-
-  function applyLoadedData(data: LoadedWarmlyData) {
-    setPeople(data.people);
-    setInteractions(data.interactions);
-    setFollowUps(data.followUps);
-    setOccasions(data.occasions);
-    setSelectedPersonId(data.people[0]?.id ?? "");
-  }
 
   async function handlePersonCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -327,7 +365,7 @@ export function WarmlyApp({
           user_id: userId,
           person_id: person.id,
           title: "Birthday",
-          occasion_date: `2026${person.birthday.slice(4)}`,
+          occasion_date: `${new Date().getFullYear()}${person.birthday.slice(4)}`,
           kind: "Birthday",
         })
         .select("*")
@@ -453,6 +491,7 @@ export function WarmlyApp({
     if (!interactionDraft || !selectedPerson || !currentUserId) return;
 
     setSyncError(null);
+    const nextLastContactedAt = `${interactionDraft.date}T00:00:00Z`;
 
     const { data: insertedInteractionRow, error } = await supabase
       .from("interactions")
@@ -460,7 +499,7 @@ export function WarmlyApp({
         user_id: currentUserId,
         person_id: selectedPerson.id,
         type: interactionDraft.type,
-        interaction_at: `${interactionDraft.date}T00:00:00Z`,
+        interaction_at: nextLastContactedAt,
         summary: interactionDraft.summary,
         notes: interactionDraft.notes,
       })
@@ -472,7 +511,24 @@ export function WarmlyApp({
       return;
     }
 
+    const { error: personUpdateError } = await supabase
+      .from("people")
+      .update({
+        last_contacted_at: nextLastContactedAt,
+      })
+      .eq("id", selectedPerson.id);
+
+    if (personUpdateError) {
+      setSyncError("Saved the memory, but could not refresh the last contact date.");
+      return;
+    }
+
     setInteractions((current) => [mapInteractionRow(insertedInteractionRow), ...current]);
+    setPeople((current) =>
+      current.map((person) =>
+        person.id === selectedPerson.id ? { ...person, lastContacted: interactionDraft.date } : person,
+      ),
+    );
     cancelInteractionCreate();
   }
 
@@ -644,10 +700,10 @@ export function WarmlyApp({
                 </p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <StatCard label="People tracked" value={String(people.length)} helper="Personal network" />
-                <StatCard label="Follow-ups due" value={String(followUps.filter((item) => item.status === "Due").length)} helper="Action this week" />
-                <StatCard label="Upcoming events" value={String(allUpcomingOccasions.length)} helper="Birthdays and milestones" />
-                <StatCard label="High priority" value={String(people.filter((person) => person.priority === "High").length)} helper="Closest relationships" />
+                <StatCard label="People tracked" value={String(people.length)} helper="Personal network" href="#contact-radar" ctaLabel="Take me there" />
+                <StatCard label="Follow-ups due" value={String(followUps.filter((item) => item.status === "Due").length)} helper="Action this week" href="#relationship-profile" ctaLabel="Take me there" />
+                <StatCard label="Upcoming events" value={String(visibleCalendarOccasions.length)} helper="Birthdays and milestones this month" href="#calendar" ctaLabel="Take me there" />
+                <StatCard label="High priority" value={String(people.filter((person) => person.priority === "High").length)} helper="Closest relationships" href="#contact-radar" ctaLabel="Take me there" />
               </div>
               {isLoadingData ? <p className="text-sm text-slate-500">Loading your saved relationship data...</p> : null}
               {syncError ? <p className="text-sm font-medium text-rose-600">{syncError}</p> : null}
@@ -659,7 +715,7 @@ export function WarmlyApp({
                   <p className="text-sm uppercase tracking-[0.28em] text-orange-300">Daily suggestion</p>
                   <h2 className="mt-3 text-2xl font-semibold">{rankedContacts[0]?.name}</h2>
                   <p className="mt-2 text-sm leading-6 text-slate-300">
-                    {rankedContacts[0]?.relation} | Last contacted {daysSince(rankedContacts[0]?.lastContacted ?? "2026-03-22")} days ago
+                    {rankedContacts[0]?.relation} | Last contacted {formatLastContact(rankedContacts[0]?.lastContacted ?? TODAY_ISO)}
                   </p>
                 </div>
                 <div className="rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-orange-200">
@@ -674,7 +730,7 @@ export function WarmlyApp({
           </div>
         </header>
 
-        <section className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-[0_20px_50px_rgba(15,23,42,0.08)]">
+        <section id="calendar" className="scroll-mt-6 rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-[0_20px_50px_rgba(15,23,42,0.08)]">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-orange-500">Calendar</p>
@@ -798,7 +854,7 @@ export function WarmlyApp({
         </section>
 
         <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-          <div className="rounded-[1.75rem] border border-orange-100 bg-white p-6 shadow-[0_20px_50px_rgba(148,84,21,0.08)]">
+          <div id="contact-radar" className="scroll-mt-6 rounded-[1.75rem] border border-orange-100 bg-white p-6 shadow-[0_20px_50px_rgba(148,84,21,0.08)]">
             <div className="flex items-end justify-between gap-4">
               <div>
                 <p className="text-sm uppercase tracking-[0.24em] text-orange-500">Contact radar</p>
@@ -806,26 +862,61 @@ export function WarmlyApp({
               </div>
               <p className="text-sm text-slate-500">Suggestion logic from the PRD</p>
             </div>
+            <div className="mt-6 flex flex-wrap gap-2 border-b border-orange-100">
+              {radarTabs.map((priority) => {
+                const isActive = activeRadarPriority === priority;
+                const count =
+                  priority === "All"
+                    ? rankedContacts.length
+                    : rankedContacts.filter((person) => person.priority === priority).length;
+
+                return (
+                  <button
+                    key={priority}
+                    type="button"
+                    onClick={() => setActiveRadarPriority(priority)}
+                    className={`relative rounded-t-2xl border border-b-0 px-5 py-3 text-sm font-semibold transition ${
+                      isActive
+                        ? "border-orange-200 bg-white text-slate-950"
+                        : "border-transparent bg-orange-50/60 text-slate-500 hover:bg-orange-100/70 hover:text-slate-700"
+                    }`}
+                  >
+                    <span>{priority}</span>
+                    <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${isActive ? "bg-orange-100 text-orange-700" : "bg-white text-slate-500"}`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
             <div className="mt-6 space-y-3">
-              {rankedContacts.map((person, index) => (
-                <button
-                  key={person.id}
-                  type="button"
-                  onClick={() => setSelectedPersonId(person.id)}
-                  className={`flex w-full items-center justify-between rounded-2xl border px-4 py-4 text-left transition hover:-translate-y-0.5 hover:shadow-lg ${
-                    selectedPerson?.id === person.id ? "border-orange-300 bg-orange-50" : "border-slate-200 bg-white"
-                  }`}
-                >
-                  <div>
-                    <p className="text-lg font-semibold text-slate-950">{index + 1}. {person.name}</p>
-                    <p className="mt-1 text-sm text-slate-600">{person.relation} | {daysSince(person.lastContacted)} days since last contact</p>
-                  </div>
-                  <div className="text-right">
-                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${priorityClasses[person.priority]}`}>{person.priority}</span>
-                    <p className="mt-2 text-sm font-medium text-slate-700">Score {person.score}</p>
-                  </div>
-                </button>
-              ))}
+              {visibleRankedContacts.length ? (
+                visibleRankedContacts.map((person, index) => (
+                  <button
+                    key={person.id}
+                    type="button"
+                    onClick={() => setSelectedPersonId(person.id)}
+                    className={`flex w-full items-center justify-between rounded-2xl border px-4 py-4 text-left transition hover:-translate-y-0.5 hover:shadow-lg ${
+                      selectedPerson?.id === person.id ? "border-orange-300 bg-orange-50" : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-lg font-semibold text-slate-950">{index + 1}. {person.name}</p>
+                      <p className="mt-1 text-sm text-slate-600">{person.relation} | {daysSince(person.lastContacted)} days since last contact</p>
+                    </div>
+                    <div className="text-right">
+                      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${priorityClasses[person.priority]}`}>{person.priority}</span>
+                      <p className="mt-2 text-sm font-medium text-slate-700">Score {person.score}</p>
+                    </div>
+                  </button>
+                ))
+              ) : (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500">
+                  {activeRadarPriority === "All"
+                    ? "No contacts yet."
+                    : `No ${activeRadarPriority.toLowerCase()} priority contacts yet.`}
+                </div>
+              )}
             </div>
           </div>
 
@@ -855,7 +946,7 @@ export function WarmlyApp({
         </section>
 
         <section className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-          <div className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-[0_20px_50px_rgba(15,23,42,0.08)]">
+          <div id="relationship-profile" className="scroll-mt-6 rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-[0_20px_50px_rgba(15,23,42,0.08)]">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <p className="text-sm uppercase tracking-[0.24em] text-orange-500">People management</p>
@@ -886,7 +977,7 @@ export function WarmlyApp({
                     <InfoRow label="Preferred contact" value={selectedPerson.preferredContact} />
                     <InfoRow label="Phone" value={selectedPerson.phone} />
                     <InfoRow label="Birthday" value={formatLongDate(selectedPerson.birthday)} />
-                    <InfoRow label="Last contact" value={`${daysSince(selectedPerson.lastContacted)} days ago`} />
+                    <InfoRow label="Last contact" value={formatLastContact(selectedPerson.lastContacted)} />
                   </dl>
                   <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-4">
                     <p className="text-xs font-semibold uppercase tracking-[0.24em] text-orange-500">Notes</p>
@@ -1423,8 +1514,32 @@ export function WarmlyApp({
   );
 }
 
-function StatCard({ label, value, helper }: { label: string; value: string; helper: string }) {
-  return <div className="rounded-[1.5rem] border border-orange-100 bg-gradient-to-br from-orange-50 to-white p-5"><p className="text-sm text-slate-500">{label}</p><p className="mt-3 text-3xl font-semibold text-slate-950">{value}</p><p className="mt-2 text-sm text-slate-500">{helper}</p></div>;
+function StatCard({
+  label,
+  value,
+  helper,
+  href,
+  ctaLabel,
+}: {
+  label: string;
+  value: string;
+  helper: string;
+  href: string;
+  ctaLabel: string;
+}) {
+  return (
+    <div className="flex h-full flex-col rounded-[1.5rem] border border-orange-100 bg-gradient-to-br from-orange-50 to-white p-5">
+      <p className="text-sm text-slate-500">{label}</p>
+      <p className="mt-3 text-3xl font-semibold text-slate-950">{value}</p>
+      <p className="mt-2 text-sm text-slate-500">{helper}</p>
+      <a
+        href={href}
+        className="mt-auto inline-flex min-h-11 items-center justify-center rounded-full bg-rose-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-rose-700"
+      >
+        {ctaLabel}
+      </a>
+    </div>
+  );
 }
 
 function InsightRow({ title, value }: { title: string; value: string }) {
@@ -1447,8 +1562,66 @@ function getReadableSyncError(message: string) {
   return message;
 }
 
+function formatLastContact(isoDate: string) {
+  return `${daysSince(isoDate)} days ago (${formatLongDate(isoDate)})`;
+}
+
 function FeatureCard({ eyebrow, title, body }: { eyebrow: string; title: string; body: string }) {
   return <div className="rounded-[1.75rem] border border-slate-200 bg-white/90 p-6 shadow-[0_20px_50px_rgba(15,23,42,0.06)]"><p className="text-sm uppercase tracking-[0.24em] text-orange-500">{eyebrow}</p><h3 className="mt-3 text-xl font-semibold text-slate-950">{title}</h3><p className="mt-3 text-sm leading-6 text-slate-600">{body}</p></div>;
+}
+
+function getSeedLockKey(userId: string, supabaseProjectHost: string) {
+  return `warmly-seeding:${supabaseProjectHost}:${userId}`;
+}
+
+function isSeedInProgress(userId: string, supabaseProjectHost: string) {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  try {
+    return window.sessionStorage.getItem(getSeedLockKey(userId, supabaseProjectHost)) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function setSeedInProgress(userId: string, supabaseProjectHost: string, isInProgress: boolean) {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  try {
+    const key = getSeedLockKey(userId, supabaseProjectHost);
+    if (isInProgress) {
+      window.sessionStorage.setItem(key, "true");
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage issues and fall back to normal hydration behavior.
+  }
+}
+
+async function waitForSeededData(
+  supabase: ReturnType<typeof getSupabaseBrowserClient>,
+  userId: string,
+  supabaseProjectHost: string,
+) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+
+    const loadedData = await loadWarmlyData(supabase, userId);
+    if (loadedData?.people.length) {
+      return loadedData;
+    }
+
+    if (!isSeedInProgress(userId, supabaseProjectHost)) {
+      break;
+    }
+  }
+
+  return null;
 }
 
 async function loadWarmlyData(supabase: ReturnType<typeof getSupabaseBrowserClient>, userId: string) {

@@ -22,6 +22,27 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=...
 
 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can use the current anon key if you do not have a separate publishable key yet.
 
+## Use a separate Supabase project for local development
+
+If you want local work to stay isolated from production, create a second Supabase project just for development and use its credentials only in your local `.env.local`.
+
+Recommended setup:
+
+1. Create a new Supabase project for development.
+2. In the new project, open `Project Settings -> API`.
+3. Copy the project URL and anon or publishable key.
+4. Replace the values in local `app-reneur/.env.local` with the development project values.
+5. Open the Supabase SQL Editor for the development project and run:
+   - [supabase/migrations/202603230001_init_warmly.sql](c:\Users\MSII\OneDrive\Masaüstü\APP-RENUER\app-reneur\supabase\migrations\202603230001_init_warmly.sql)
+6. Start the app locally with `npm run dev`.
+7. On the sign-in screen, confirm the `Connected project` host matches the new development Supabase project before testing.
+
+Important:
+
+- Keep production Supabase credentials only in your deployment platform environment variables.
+- Keep development Supabase credentials only in local `.env.local`.
+- Do not reuse the production project URL in local development if you want complete safety.
+
 ## Run locally
 
 ```bash

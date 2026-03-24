@@ -101,6 +101,11 @@ alter table public.interactions enable row level security;
 alter table public.follow_ups enable row level security;
 alter table public.occasions enable row level security;
 
+drop policy if exists "Users can view their own people" on public.people;
+drop policy if exists "Users can insert their own people" on public.people;
+drop policy if exists "Users can update their own people" on public.people;
+drop policy if exists "Users can delete their own people" on public.people;
+
 create policy "Users can view their own people"
 on public.people
 for select
@@ -121,6 +126,11 @@ create policy "Users can delete their own people"
 on public.people
 for delete
 using (auth.uid() = user_id);
+
+drop policy if exists "Users can view their own interactions" on public.interactions;
+drop policy if exists "Users can insert their own interactions" on public.interactions;
+drop policy if exists "Users can update their own interactions" on public.interactions;
+drop policy if exists "Users can delete their own interactions" on public.interactions;
 
 create policy "Users can view their own interactions"
 on public.interactions
@@ -143,6 +153,11 @@ on public.interactions
 for delete
 using (auth.uid() = user_id);
 
+drop policy if exists "Users can view their own follow_ups" on public.follow_ups;
+drop policy if exists "Users can insert their own follow_ups" on public.follow_ups;
+drop policy if exists "Users can update their own follow_ups" on public.follow_ups;
+drop policy if exists "Users can delete their own follow_ups" on public.follow_ups;
+
 create policy "Users can view their own follow_ups"
 on public.follow_ups
 for select
@@ -163,6 +178,11 @@ create policy "Users can delete their own follow_ups"
 on public.follow_ups
 for delete
 using (auth.uid() = user_id);
+
+drop policy if exists "Users can view their own occasions" on public.occasions;
+drop policy if exists "Users can insert their own occasions" on public.occasions;
+drop policy if exists "Users can update their own occasions" on public.occasions;
+drop policy if exists "Users can delete their own occasions" on public.occasions;
 
 create policy "Users can view their own occasions"
 on public.occasions
