@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { SignOutButton } from "@/components/sign-out-button";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
+  buildSpecialCalendarOccasions,
   daysBetween,
   daysSince,
   FollowUp,
@@ -18,6 +19,7 @@ import {
   peopleSeed,
   Person,
   scorePerson,
+  SpecialCalendarOccasion,
 } from "@/lib/warmly-data";
 
 type PersonForm = Omit<Person, "id" | "lastContacted">;
@@ -31,9 +33,28 @@ type InteractionDraft = Pick<Interaction, "type" | "date" | "summary" | "notes">
 
 type FollowUpDraft = Pick<FollowUp, "title" | "dueDate" | "note" | "status">;
 
-type OccasionWithPerson = Occasion & {
+type OccasionWithPerson = {
+  id: string;
+  title: string;
+  date: string;
+  kind: Occasion["kind"] | SpecialCalendarOccasion["kind"];
+  personId?: string;
   daysAway: number;
   person?: Person;
+  audienceLabel: string;
+};
+
+type FollowUpWithPerson = FollowUp & {
+  person?: Person;
+};
+
+type CalendarEntry = {
+  id: string;
+  title: string;
+  date: string;
+  subtitle: string;
+  badge: string;
+  variant: "occasion" | "holiday" | "follow-up";
 };
 
 type LoadedWarmlyData = {
@@ -185,13 +206,34 @@ export function WarmlyApp({
   const selectedFollowUps = followUps
     .filter((followUp) => followUp.personId === selectedPerson?.id)
     .sort((a, b) => (a.dueDate > b.dueDate ? 1 : -1));
-  const allUpcomingOccasions: OccasionWithPerson[] = [...occasions]
+  const upcomingFollowUps: FollowUpWithPerson[] = [...followUps]
+    .map((followUp) => ({
+      ...followUp,
+      person: people.find((person) => person.id === followUp.personId),
+    }))
+    .sort((a, b) => (a.dueDate > b.dueDate ? 1 : -1));
+  const calendarYear = Number(calendarMonth.slice(0, 4));
+  const computedHolidayOccasions = buildSpecialCalendarOccasions(TODAY.getFullYear(), Math.max(TODAY.getFullYear() + 1, calendarYear));
+  const personalUpcomingOccasions: OccasionWithPerson[] = [...occasions]
+    .map((occasion) => {
+      const person = people.find((entry) => entry.id === occasion.personId);
+
+      return {
+        ...occasion,
+        daysAway: daysBetween(TODAY, occasion.date),
+        person,
+        audienceLabel: person?.name ?? "Personal event",
+      };
+    })
+    .filter((occasion) => occasion.daysAway >= 0);
+  const holidayUpcomingOccasions: OccasionWithPerson[] = computedHolidayOccasions
     .map((occasion) => ({
       ...occasion,
       daysAway: daysBetween(TODAY, occasion.date),
-      person: people.find((person) => person.id === occasion.personId),
+      audienceLabel: occasion.audience,
     }))
-    .filter((occasion) => occasion.daysAway >= 0)
+    .filter((occasion) => occasion.daysAway >= 0);
+  const allUpcomingOccasions: OccasionWithPerson[] = [...personalUpcomingOccasions, ...holidayUpcomingOccasions]
     .sort((a, b) => a.daysAway - b.daysAway);
   const upcomingOccasions = allUpcomingOccasions.slice(0, 4);
   const calendarTitle = formatCalendarMonth(calendarMonth);
@@ -199,6 +241,25 @@ export function WarmlyApp({
   const visibleCalendarOccasions = allUpcomingOccasions.filter((occasion) =>
     occasion.date.startsWith(calendarMonth.slice(0, 7)),
   );
+  const visibleCalendarFollowUps = upcomingFollowUps.filter((followUp) => followUp.dueDate.startsWith(calendarMonth.slice(0, 7)));
+  const visibleCalendarEntries: CalendarEntry[] = [
+    ...visibleCalendarOccasions.map((occasion) => ({
+      id: occasion.id,
+      title: occasion.title,
+      date: occasion.date,
+      subtitle: occasion.audienceLabel,
+      badge: occasion.kind,
+      variant: occasion.kind === "Holiday" ? ("holiday" as const) : ("occasion" as const),
+    })),
+    ...visibleCalendarFollowUps.map((followUp) => ({
+      id: followUp.id,
+      title: followUp.title,
+      date: followUp.dueDate,
+      subtitle: followUp.person?.name ?? "Unknown contact",
+      badge: `Follow-up · ${followUp.status}`,
+      variant: "follow-up" as const,
+    })),
+  ].sort((a, b) => (a.date > b.date ? 1 : a.date < b.date ? -1 : a.variant.localeCompare(b.variant)));
 
   function applyLoadedData(data: LoadedWarmlyData) {
     setPeople(data.people);
@@ -635,6 +696,17 @@ export function WarmlyApp({
     setExportMessage(null);
   }
 
+  function openConversationMemory(personId: string) {
+    setSelectedPersonId(personId);
+    window.location.hash = "relationship-profile";
+    window.setTimeout(() => {
+      document.getElementById("conversation-memory")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 80);
+  }
+
   function exportCalendar() {
     const events = visibleCalendarOccasions;
     if (!events.length) {
@@ -701,8 +773,8 @@ export function WarmlyApp({
               </div>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatCard label="People tracked" value={String(people.length)} helper="Personal network" href="#contact-radar" ctaLabel="Take me there" />
-                <StatCard label="Follow-ups due" value={String(followUps.filter((item) => item.status === "Due").length)} helper="Action this week" href="#relationship-profile" ctaLabel="Take me there" />
-                <StatCard label="Upcoming events" value={String(visibleCalendarOccasions.length)} helper="Birthdays and milestones this month" href="#calendar" ctaLabel="Take me there" />
+                <StatCard label="Follow-ups due" value={String(followUps.filter((item) => item.status === "Due").length)} helper="Action this week" href="#upcoming-follow-ups" ctaLabel="Take me there" />
+                <StatCard label="Upcoming events" value={String(visibleCalendarOccasions.length)} helper="Occasions this month" href="#calendar" ctaLabel="Take me there" />
                 <StatCard label="High priority" value={String(people.filter((person) => person.priority === "High").length)} helper="Closest relationships" href="#contact-radar" ctaLabel="Take me there" />
               </div>
               {isLoadingData ? <p className="text-sm text-slate-500">Loading your saved relationship data...</p> : null}
@@ -736,7 +808,7 @@ export function WarmlyApp({
               <p className="text-sm uppercase tracking-[0.24em] text-orange-500">Calendar</p>
               <h2 className="mt-2 text-2xl font-semibold text-slate-950">Upcoming events calendar</h2>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">
-                Browse the full month view for every upcoming relationship event, then export that month as an `.ics` file for Apple Calendar, Google Calendar, or Outlook.
+                Browse the full month view for relationship events and follow-up reminders. Calendar export still includes the occasion events for that month as an `.ics` file.
               </p>
             </div>
             <button
@@ -778,7 +850,7 @@ export function WarmlyApp({
 
               <div className="grid grid-cols-7 gap-2">
                 {calendarDays.map((day) => {
-                  const dayEvents = visibleCalendarOccasions.filter((occasion) => occasion.date === day.isoDate);
+                  const dayEntries = visibleCalendarEntries.filter((entry) => entry.date === day.isoDate);
 
                   return (
                     <div
@@ -791,21 +863,40 @@ export function WarmlyApp({
                         <span className={`text-sm font-semibold ${day.inMonth ? "text-slate-950" : "text-slate-400"}`}>
                           {day.dayNumber}
                         </span>
-                        {dayEvents.length ? (
+                        {dayEntries.length ? (
                           <span className="rounded-full bg-orange-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-orange-700">
-                            {dayEvents.length}
+                            {dayEntries.length}
                           </span>
                         ) : null}
                       </div>
                       <div className="mt-3 space-y-2">
-                        {dayEvents.slice(0, 2).map((occasion) => (
-                          <div key={occasion.id} className="rounded-xl bg-slate-950 px-2.5 py-2 text-left text-xs text-white">
-                            <p className="font-semibold">{occasion.title}</p>
-                            <p className="mt-1 text-[11px] text-slate-300">{occasion.person?.name ?? "Unknown contact"}</p>
+                        {dayEntries.slice(0, 2).map((entry) => (
+                          <div
+                            key={entry.id}
+                            className={`rounded-xl px-2.5 py-2 text-left text-xs ${
+                              entry.variant === "follow-up"
+                                ? "bg-sky-100 text-sky-950"
+                                : entry.variant === "holiday"
+                                  ? "bg-emerald-100 text-emerald-950"
+                                  : "bg-slate-950 text-white"
+                            }`}
+                          >
+                            <p className="font-semibold">{entry.title}</p>
+                            <p
+                              className={`mt-1 text-[11px] ${
+                                entry.variant === "follow-up"
+                                  ? "text-sky-700"
+                                  : entry.variant === "holiday"
+                                    ? "text-emerald-700"
+                                    : "text-slate-300"
+                              }`}
+                            >
+                              {entry.subtitle}
+                            </p>
                           </div>
                         ))}
-                        {dayEvents.length > 2 ? (
-                          <p className="text-xs font-medium text-slate-500">+{dayEvents.length - 2} more</p>
+                        {dayEntries.length > 2 ? (
+                          <p className="text-xs font-medium text-slate-500">+{dayEntries.length - 2} more</p>
                         ) : null}
                       </div>
                     </div>
@@ -821,28 +912,80 @@ export function WarmlyApp({
                   <h3 className="mt-2 text-xl font-semibold text-slate-950">{calendarTitle}</h3>
                 </div>
                 <span className="rounded-full bg-white px-3 py-2 text-sm font-medium text-slate-600">
-                  {visibleCalendarOccasions.length} event{visibleCalendarOccasions.length === 1 ? "" : "s"}
+                  {visibleCalendarEntries.length} item{visibleCalendarEntries.length === 1 ? "" : "s"}
                 </span>
               </div>
+              <div className="mt-4 flex flex-wrap gap-2 text-xs font-medium">
+                <span className="rounded-full bg-slate-950 px-3 py-1 text-white">Events</span>
+                <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">Special holidays</span>
+                <span className="rounded-full bg-sky-100 px-3 py-1 text-sky-800">Follow-ups</span>
+              </div>
               <div className="mt-5 space-y-3">
-                {visibleCalendarOccasions.length ? (
-                  visibleCalendarOccasions.map((occasion) => (
-                    <div key={occasion.id} className="rounded-2xl border border-white bg-white p-4 shadow-sm">
+                {visibleCalendarEntries.length ? (
+                  visibleCalendarEntries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`rounded-2xl border p-4 shadow-sm ${
+                        entry.variant === "follow-up"
+                          ? "border-sky-100 bg-sky-50/70"
+                          : entry.variant === "holiday"
+                            ? "border-emerald-100 bg-emerald-50"
+                            : "border-slate-950 bg-slate-950"
+                      }`}
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="font-semibold text-slate-950">{occasion.title}</p>
-                          <p className="mt-1 text-sm text-slate-500">{occasion.person?.name ?? "Unknown contact"}</p>
+                          <p
+                            className={`font-semibold ${
+                              entry.variant === "follow-up"
+                                ? "text-slate-950"
+                                : entry.variant === "holiday"
+                                  ? "text-slate-950"
+                                  : "text-white"
+                            }`}
+                          >
+                            {entry.title}
+                          </p>
+                          <p
+                            className={`mt-1 text-sm ${
+                              entry.variant === "follow-up"
+                                ? "text-slate-500"
+                                : entry.variant === "holiday"
+                                  ? "text-emerald-700"
+                                  : "text-slate-300"
+                            }`}
+                          >
+                            {entry.subtitle}
+                          </p>
                         </div>
-                        <span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
-                          {occasion.kind}
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                            entry.variant === "follow-up"
+                              ? "bg-sky-100 text-sky-700"
+                              : entry.variant === "holiday"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-white/10 text-orange-200"
+                          }`}
+                        >
+                          {entry.badge}
                         </span>
                       </div>
-                      <p className="mt-3 text-sm text-slate-600">{formatLongDate(occasion.date)}</p>
+                      <p
+                        className={`mt-3 text-sm ${
+                          entry.variant === "follow-up"
+                            ? "text-slate-600"
+                            : entry.variant === "holiday"
+                              ? "text-emerald-700"
+                              : "text-slate-300"
+                        }`}
+                      >
+                        {formatLongDate(entry.date)}
+                      </p>
                     </div>
                   ))
                 ) : (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-sm text-slate-500">
-                    No upcoming events in this month.
+                    No calendar items in this month.
                   </div>
                 )}
               </div>
@@ -920,27 +1063,51 @@ export function WarmlyApp({
             </div>
           </div>
 
-          <div className="rounded-[1.75rem] border border-slate-200 bg-slate-950 p-6 text-white shadow-[0_20px_50px_rgba(15,23,42,0.22)]">
+          <div id="upcoming-follow-ups" className="scroll-mt-6 rounded-[1.75rem] border border-slate-200 bg-slate-950 p-6 text-white shadow-[0_20px_50px_rgba(15,23,42,0.22)]">
             <div className="flex items-end justify-between gap-4">
               <div>
-                <p className="text-sm uppercase tracking-[0.24em] text-orange-300">Occasions</p>
-                <h2 className="mt-2 text-2xl font-semibold">Upcoming moments</h2>
+                <p className="text-sm uppercase tracking-[0.24em] text-orange-300">Follow-ups</p>
+                <h2 className="mt-2 text-2xl font-semibold">Upcoming follow-ups</h2>
               </div>
-              <p className="text-sm text-slate-400">Birthdays, anniversaries, custom events</p>
+              <p className="text-sm text-slate-400">Every reminder you set for your contacts</p>
             </div>
             <div className="mt-6 space-y-3">
-              {upcomingOccasions.map((occasion) => (
-                <div key={occasion.id} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="font-semibold text-white">{occasion.title}</p>
-                      <p className="mt-1 text-sm text-slate-300">{occasion.person?.name ?? "Unknown contact"}</p>
+              {upcomingFollowUps.length ? (
+                upcomingFollowUps.map((item) => (
+                  <div key={item.id} className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-white">{item.title}</p>
+                        <p className="mt-1 text-sm text-slate-300">{item.person?.name ?? "Unknown contact"}</p>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          item.status === "Done"
+                            ? "bg-emerald-400/20 text-emerald-200"
+                            : item.status === "Planned"
+                              ? "bg-sky-400/20 text-sky-200"
+                              : "bg-orange-400/20 text-orange-200"
+                        }`}
+                      >
+                        {item.status}
+                      </span>
                     </div>
-                    <span className="rounded-full bg-orange-400/20 px-3 py-1 text-xs font-semibold text-orange-200">In {occasion.daysAway} days</span>
+                    <p className="mt-3 text-sm text-slate-400">{formatLongDate(item.dueDate)}</p>
+                    {item.note ? <p className="mt-2 text-sm text-slate-300">{item.note}</p> : null}
+                    <button
+                      type="button"
+                      onClick={() => openConversationMemory(item.personId)}
+                      className="mt-4 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/10"
+                    >
+                      Check conversation memory
+                    </button>
                   </div>
-                  <p className="mt-3 text-sm text-slate-400">{occasion.kind} | {formatLongDate(occasion.date)}</p>
+                ))
+              ) : (
+                <div className="rounded-2xl border border-dashed border-white/15 bg-white/5 p-5 text-sm text-slate-300">
+                  No follow-up reminders yet.
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </section>
@@ -986,7 +1153,7 @@ export function WarmlyApp({
                 </div>
 
                 <div className="space-y-6">
-                  <div>
+                  <div id="conversation-memory" className="scroll-mt-6">
                     <div className="flex items-center justify-between gap-4">
                       <h3 className="text-lg font-semibold text-slate-950">Conversation memory</h3>
                       <div className="flex items-center gap-3">
@@ -1857,8 +2024,8 @@ function createIcsFile(events: OccasionWithPerson[], productHost: string) {
       `DTSTAMP:${dtStamp}`,
       `DTSTART;VALUE=DATE:${formatIcsDate(event.date)}`,
       `DTEND;VALUE=DATE:${formatIcsDate(addDaysIso(event.date, 1))}`,
-      `SUMMARY:${escapeIcsText(`${event.title} - ${event.person?.name ?? "Unknown contact"}`)}`,
-      `DESCRIPTION:${escapeIcsText(`${event.kind} for ${event.person?.name ?? "Unknown contact"}`)}`,
+      `SUMMARY:${escapeIcsText(`${event.title} - ${event.audienceLabel}`)}`,
+      `DESCRIPTION:${escapeIcsText(event.person ? `${event.kind} for ${event.person.name}` : `${event.kind} - ${event.audienceLabel}`)}`,
       "END:VEVENT",
     ]),
     "END:VCALENDAR",

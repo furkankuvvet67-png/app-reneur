@@ -36,6 +36,14 @@ export type Occasion = {
   kind: "Birthday" | "Anniversary" | "Custom";
 };
 
+export type SpecialCalendarOccasion = {
+  id: string;
+  title: string;
+  date: string;
+  kind: "Holiday";
+  audience: string;
+};
+
 export function getTodayDate() {
   const today = new Date();
   return new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -185,6 +193,89 @@ export const occasionSeed: Occasion[] = [
   },
 ];
 
+const eidAlFitrByYear: Record<number, string> = {
+  2025: "2025-03-30",
+  2026: "2026-03-20",
+  2027: "2027-03-09",
+  2028: "2028-02-26",
+  2029: "2029-02-14",
+  2030: "2030-02-03",
+};
+
+const eidAlAdhaByYear: Record<number, string> = {
+  2025: "2025-06-06",
+  2026: "2026-05-27",
+  2027: "2027-05-17",
+  2028: "2028-05-05",
+  2029: "2029-04-24",
+  2030: "2030-04-13",
+};
+
+export function buildSpecialCalendarOccasions(startYear: number, endYear = startYear) {
+  const years = Array.from({ length: Math.max(endYear - startYear + 1, 0) }, (_, index) => startYear + index);
+
+  return years.flatMap((year) => {
+    const mothersDay = getNthWeekdayOfMonth(year, 4, 0, 2);
+    const fathersDay = getNthWeekdayOfMonth(year, 5, 0, 3);
+    const eidAlFitr = eidAlFitrByYear[year];
+    const eidAlAdha = eidAlAdhaByYear[year];
+    const occasions: SpecialCalendarOccasion[] = [
+      {
+        id: `holiday-valentines-${year}`,
+        title: "Valentine's Day",
+        date: `${year}-02-14`,
+        kind: "Holiday",
+        audience: "Celebrate your partner and favorite people",
+      },
+      {
+        id: `holiday-mothers-day-${year}`,
+        title: "Mother's Day",
+        date: mothersDay,
+        kind: "Holiday",
+        audience: "Reach out to moms and mother figures",
+      },
+      {
+        id: `holiday-fathers-day-${year}`,
+        title: "Father's Day",
+        date: fathersDay,
+        kind: "Holiday",
+        audience: "Reach out to dads and father figures",
+      },
+      {
+        id: `holiday-christmas-${year}`,
+        title: "Christmas Day",
+        date: `${year}-12-25`,
+        kind: "Holiday",
+        audience: "Holiday celebration",
+      },
+    ];
+
+    if (eidAlFitr) {
+      occasions.push({
+        id: `holiday-eid-al-fitr-${year}`,
+        title: "Ramadan Eid",
+        date: eidAlFitr,
+        kind: "Holiday",
+        audience: "Eid al-Fitr celebration",
+      });
+    }
+
+    if (eidAlAdha) {
+      occasions.push(
+        ...buildMultiDayHoliday({
+          idPrefix: `holiday-eid-al-adha-${year}`,
+          title: "Sacrifice Feast",
+          startDate: eidAlAdha,
+          dayCount: 4,
+          audience: "Eid al-Adha celebration",
+        }),
+      );
+    }
+
+    return occasions;
+  });
+}
+
 export function daysBetween(fromDate: Date, isoDate: string) {
   const target = new Date(`${isoDate}T00:00:00`);
   const diff = target.getTime() - fromDate.getTime();
@@ -225,4 +316,38 @@ function toIsoDate(date: Date) {
     String(date.getMonth() + 1).padStart(2, "0"),
     String(date.getDate()).padStart(2, "0"),
   ].join("-");
+}
+
+function getNthWeekdayOfMonth(year: number, monthIndex: number, weekday: number, occurrence: number) {
+  const firstDay = new Date(year, monthIndex, 1);
+  const offset = (weekday - firstDay.getDay() + 7) % 7;
+  return toIsoDate(new Date(year, monthIndex, 1 + offset + (occurrence - 1) * 7));
+}
+
+function buildMultiDayHoliday({
+  idPrefix,
+  title,
+  startDate,
+  dayCount,
+  audience,
+}: {
+  idPrefix: string;
+  title: string;
+  startDate: string;
+  dayCount: number;
+  audience: string;
+}) {
+  return Array.from({ length: dayCount }, (_, index) => ({
+    id: `${idPrefix}-day-${index + 1}`,
+    title: dayCount > 1 ? `${title} Day ${index + 1}` : title,
+    date: addDays(startDate, index),
+    kind: "Holiday" as const,
+    audience,
+  }));
+}
+
+function addDays(isoDate: string, days: number) {
+  const date = new Date(`${isoDate}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return toIsoDate(date);
 }
